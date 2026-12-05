@@ -25,10 +25,30 @@ when something needs a decision. The orchestrator decides who acts and with whic
   Green CI alone is **never** enough. A bot's "commented" review, resolved threads or a clean
   merge state do not count as approval. If the review bot has not reviewed the latest commit
   yet, request a review and wait for it; never skip it.
+
+  How to check it, and what it is not:
+  - **Do not rely on `reviewDecision`.** It is empty when branch protection requires no
+    approvals, even when the bot has approved, and it can still say `APPROVED` after new
+    commits. Compute approval from the reviews list: take each reviewer's latest review
+    (ignoring plain comments); it counts only if its state is `APPROVED` and its commit is the
+    head sha.
+  - **GitHub's `mergeable = MERGEABLE` or `mergeStateStatus = CLEAN` is not READY.** It only
+    means there are no conflicts and branch protection is satisfied, which may require nothing.
+  - **A standing instruction from the user such as "merge when it's mergeable" means "merge
+    when READY".** It never waives any READY condition.
 - **Merge** never happens — automatically or by hand — unless the PR is READY as defined
   above, and only with an explicit OK from the user (in chat, or an "OK"/"LGTM" comment or
   approval of theirs on the PR). The user's OK does not replace a missing READY condition:
   report what is missing instead of merging. Never enable auto-merge on your own.
+- **Whoever merges loads this skill first** — the orchestrator/main thread or a supervisor as
+  much as a worker. Merge only on a `READY` event from the monitor, or right after re-checking
+  every READY condition above with the same rule (`scripts/watch-prs.sh --once` prints `READY`
+  only when the review, change-request, thread and check conditions hold). Never merge on
+  your own reading of the PR page or of GitHub's merge state.
+- **Reporting "ready"**: an agent says a PR is ready only after it saw a `READY` event (and
+  checked the bot comments were answered). Handoffs, briefs and specs refer to READY as
+  defined here and never restate it in their own words (for example "checks green, review
+  answered"): a paraphrase drops conditions.
 
 ## The monitor
 
@@ -36,8 +56,12 @@ Use the bundled read-only script [scripts/watch-prs.sh](scripts/watch-prs.sh). I
 tab-separated line per event and nothing else, so each line can wake the watcher:
 
 ```bash
-scripts/watch-prs.sh [-R owner/repo] [-i 120] PR [PR...]
+scripts/watch-prs.sh [-R owner/repo] [-i 120] [-r login,login] PR [PR...]
 ```
+
+`-r` (or `WATCH_PRS_REQUIRED_REVIEWERS`) lists the logins of the repository's configured
+code-review bots/reviewers that must approve; without it, any reviewer's approval on the head
+counts. `READY` never depends on `reviewDecision`.
 
 Events: `COMMENT`, `REVIEW`, `THREAD` (inline code comment), `CHECK_FAIL` (per check and head
 sha), `CONFLICT`, `BASE`, `DRAFT`/`UNDRAFT`, `READY`, `MERGED`/`CLOSED`, `ERROR`. The first

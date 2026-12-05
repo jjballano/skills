@@ -1,7 +1,9 @@
 # Subagent brief template
 
 The subagent knows only what the brief says. Fill every section; delete none. Keep the
-"Rules" block verbatim — it is how the method reaches every agent.
+"Rules" block verbatim — it is how the method reaches every agent. Do not replace it with
+"follow the skills", and do not restate readiness in your own words (for example "checks
+green, review answered"): refer to READY as the pr-shepherd skill defines it.
 
 ```markdown
 ## Goal
@@ -27,15 +29,18 @@ The subagent knows only what the brief says. Fill every section; delete none. Ke
 - Add tests for new logic. Never weaken auth/security code to make a test pass.
 - Minimal diff: no renames, reordering or cleanups outside the task.
 - Comments describe current behaviour; no "moved from X".
-- <If it opens a PR:> follow the repo's commit/PR conventions; do not request a human reviewer
-  unless the orchestrator says so. Then stay with the PR until it is mergeable (see the
-  pr-shepherd skill): review comments (including general comments, reviews and code threads
-  from the repo owner — those first), red CI, conflicts, pending checks. Report READY only when
-  all of these hold: a current APPROVED review from the repository's configured code-review
-  bots/reviewers on the latest commit, no pending change requests, every code-review bot
-  comment answered or resolved, and CI green. Green CI alone is never enough; if the review bot
-  has not reviewed yet, request a review and wait. Never merge it yourself. Keep waiting
-  without short polling until it is merged, then finish.
+- <If it opens a PR:> as soon as the PR is opened, **invoke the `pr-shepherd` skill** and start
+  its monitor (`watch-prs.sh`) — do this explicitly, do not just "follow the skills". Follow
+  the repo's commit/PR conventions; do not request a human reviewer unless the orchestrator
+  says so. Stay with the PR until it is READY as pr-shepherd defines it: review comments
+  (including general comments, reviews and code threads from the repo owner — those first),
+  red CI, conflicts, pending checks. READY means all of these hold: a current APPROVED review
+  from the repository's configured code-review bots/reviewers on the latest commit, no pending
+  change requests, every code-review bot comment answered or resolved, and CI green. Green CI
+  alone, GitHub's mergeable/CLEAN state or `reviewDecision` are never enough; if the review
+  bot has not reviewed yet, request a review and wait. Report "ready" only after the monitor
+  printed a `READY` event. Never merge it yourself. Keep waiting without short polling until
+  it is merged, then finish.
 
 ## Report
 - What changed (files), what was verified and how (real command output), what is left.

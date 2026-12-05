@@ -3,9 +3,11 @@
 # Meant to run under a monitor (Claude Code's Monitor tool, or a background shell) so each
 # printed line becomes an event for the watcher agent.
 #
-# Usage: watch-prs.sh [-R owner/repo] [-i seconds] [--once] PR [PR...]
+# Usage: watch-prs.sh [-R owner/repo] [-i seconds] [-r login,login] [--once] PR [PR...]
 #   -R       repository (default: the current directory's repo, as gh resolves it)
 #   -i       seconds between polls (default 120)
+#   -r       comma-separated logins of the repository's configured code-review bots/reviewers
+#            that must approve (default: $WATCH_PRS_REQUIRED_REVIEWERS, else any reviewer)
 #   --once   poll once and exit
 #
 # The first poll takes existing comments, reviews and threads as a baseline (not reported) but
@@ -19,9 +21,13 @@
 #   CONFLICT       the PR cannot be merged cleanly
 #   BASE           base branch changed                          detail: old -> new
 #   DRAFT|UNDRAFT  draft status changed
-#   READY          all checks passed AND an APPROVED review on the head commit AND no pending
-#                  change requests AND no unresolved review threads (the watcher still has to
-#                  confirm every code-review bot comment was answered)
+#   READY          all checks passed AND approved on the head commit AND no pending change
+#                  requests AND no unresolved review threads. Approval is computed from the
+#                  reviews list (each reviewer's latest review: state APPROVED, commit = head),
+#                  never from reviewDecision, which is empty when branch protection requires no
+#                  approvals. With -r, every listed login must have approved; otherwise at
+#                  least one reviewer. The watcher still has to confirm every code-review bot
+#                  comment was answered.
 #   MERGED|CLOSED  terminal state; the PR stops being watched
 #   ERROR          gh failed for this PR (network, auth); retried next poll
 #
@@ -31,17 +37,19 @@ set -euo pipefail
 repo_args=()
 interval=120
 once=0
+required="${WATCH_PRS_REQUIRED_REVIEWERS:-}"
 prs=()
 while (($#)); do
   case "$1" in
     -R) repo_args=(-R "$2"); shift 2 ;;
     -i) interval="$2"; shift 2 ;;
+    -r) required="$2"; shift 2 ;;
     --once) once=1; shift ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) prs+=("$1"); shift ;;
   esac
 done
-((${#prs[@]})) || { echo "usage: watch-prs.sh [-R owner/repo] [-i seconds] [--once] PR [PR...]" >&2; exit 2; }
+((${#prs[@]})) || { echo "usage: watch-prs.sh [-R owner/repo] [-i seconds] [-r login,login] [--once] PR [PR...]" >&2; exit 2; }
 
 if ((${#repo_args[@]})); then
   repo="${repo_args[1]}"
@@ -67,7 +75,7 @@ poll_pr() {
   local pr="$1" dir="$state_dir/$1" json
   mkdir -p "$dir"
   # GitHub's GraphQL API fails now and then on PRs with many checks or comments: retry once.
-  local fields=state,isDraft,mergeable,baseRefName,headRefOid,reviewDecision,statusCheckRollup,comments,reviews
+  local fields=state,isDraft,mergeable,baseRefName,headRefOid,statusCheckRollup,comments,reviews
   if ! json="$(gh pr view "$pr" -R "$repo" --json "$fields" 2>"$dir/err")"; then
     sleep 5
     if ! json="$(gh pr view "$pr" -R "$repo" --json "$fields" 2>"$dir/err")"; then
@@ -76,13 +84,12 @@ poll_pr() {
     fi
   fi
 
-  local state draft mergeable base head decision
+  local state draft mergeable base head
   state="$(jq -r .state <<<"$json")"
   draft="$(jq -r .isDraft <<<"$json")"
   mergeable="$(jq -r .mergeable <<<"$json")"
   base="$(jq -r .baseRefName <<<"$json")"
   head="$(jq -r .headRefOid <<<"$json")"
-  decision="$(jq -r '.reviewDecision // ""' <<<"$json")"
 
   if [[ "$state" == MERGED || "$state" == CLOSED ]]; then
     emit "$state" "$pr"
@@ -139,19 +146,26 @@ poll_pr() {
     echo no >"$dir/conflict"
   fi
 
-  # READY = every check finished OK AND an APPROVED review on the head commit (an approval of
-  # an older commit does not count) AND no reviewer whose latest review requests changes AND
-  # no unresolved review thread. Green checks alone are never READY. Reported once per head sha.
+  # READY = every check finished OK AND approved on the head commit AND no reviewer whose
+  # latest review requests changes AND no unresolved review thread. Green checks alone, or
+  # GitHub's mergeable/CLEAN state, are never READY. Approval comes from each reviewer's latest
+  # review (state APPROVED, commit = head; an approval of an older commit does not count), never
+  # from reviewDecision: it is empty when branch protection requires no approvals.
+  # Reported once per head sha.
   local checks_ok review_ok threads_ok=false
   checks_ok="$(jq -r '
     [.statusCheckRollup[] | (.conclusion // .state // "")] as $c
     | ($c | length) > 0 and all($c[]; test("^(SUCCESS|NEUTRAL|SKIPPED)$"))' <<<"$json")"
-  review_ok="$(jq -r --arg head "$head" '
-    [.reviews[] | select(.state != "COMMENTED" and .state != "PENDING")] as $r
-    | ([$r[] | select(.state == "APPROVED" and .commit.oid == $head)] | length) > 0
-      and ([$r | group_by(.author.login)[] | last | select(.state == "CHANGES_REQUESTED")]
-           | length) == 0' <<<"$json")"
-  if [[ "$checks_ok" == true && "$review_ok" == true && "$decision" != CHANGES_REQUESTED ]]; then
+  review_ok="$(jq -r --arg head "$head" --arg required "$required" '
+    [.reviews[] | select(.state != "COMMENTED" and .state != "PENDING")]
+    | sort_by(.submittedAt) | group_by(.author.login) | map(last) as $latest
+    | [$latest[] | select(.state == "APPROVED" and .commit.oid == $head) | .author.login]
+      as $approved
+    | ($required | split(",") | map(select(length > 0))) as $req
+    | ([$latest[] | select(.state == "CHANGES_REQUESTED")] | length) == 0
+      and (if ($req | length) > 0 then all($req[]; . as $l | $approved | index($l) != null)
+           else ($approved | length) > 0 end)' <<<"$json")"
+  if [[ "$checks_ok" == true && "$review_ok" == true ]]; then
     local unresolved
     if unresolved="$(gh api graphql -F owner="${repo%%/*}" -F name="${repo#*/}" -F pr="$pr" -f query='
         query($owner: String!, $name: String!, $pr: Int!) {
