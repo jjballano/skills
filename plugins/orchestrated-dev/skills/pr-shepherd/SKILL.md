@@ -13,11 +13,22 @@ when something needs a decision. The orchestrator decides who acts and with whic
 
 ## Definitions
 
-- **READY to merge** = every check passed (none failing, cancelled or pending) **and** the
-  requested reviewers approved (`reviewDecision = APPROVED`). Green checks with no approval is
-  not ready. A bot's "commented" review, resolved threads or a clean merge state do not count.
-- **Merge** only with an explicit OK from the user (in chat, or an "OK"/"LGTM" comment or
-  approval of theirs on the PR). Never enable auto-merge on your own.
+- **READY to merge** (also "mergeable", "ready to merge") = **all** of these hold at once:
+  1. A current **APPROVED** review from the repository's configured code-review bots/reviewers
+     **on the latest commit** (the review's commit is the PR's head). An approval on an older
+     commit does not count, even if `reviewDecision` still says `APPROVED`.
+  2. No pending change requests (no reviewer whose latest review is `CHANGES_REQUESTED`).
+  3. Every comment from a code-review bot answered or resolved (general comments, review
+     bodies and inline threads).
+  4. CI green: every check passed (none failing, cancelled or pending).
+
+  Green CI alone is **never** enough. A bot's "commented" review, resolved threads or a clean
+  merge state do not count as approval. If the review bot has not reviewed the latest commit
+  yet, request a review and wait for it; never skip it.
+- **Merge** never happens — automatically or by hand — unless the PR is READY as defined
+  above, and only with an explicit OK from the user (in chat, or an "OK"/"LGTM" comment or
+  approval of theirs on the PR). The user's OK does not replace a missing READY condition:
+  report what is missing instead of merging. Never enable auto-merge on your own.
 
 ## The monitor
 
@@ -48,7 +59,7 @@ and just mention it in the next update.
 | `CHECK_FAIL`                         | Read the failing log, fix the cause (not the test, unless the test is wrong), push.                          |
 | `CONFLICT`                           | Rebase on the base branch, resolve, push with `--force-with-lease`.                                          |
 | `BASE`                               | Expected after a parent PR in a stack merges; check the diff still shows only this PR's changes.             |
-| `READY`                              | Tell the orchestrator/user it is ready. Keep watching: it can stop being ready.                             |
+| `READY`                              | Confirm the conditions the monitor cannot see (bot comments answered), then tell the orchestrator/user it is ready. Keep watching: it can stop being ready. |
 | `MERGED`                             | Clean up (below) and finish.                                                                                 |
 | `CLOSED`                             | Report it and finish.                                                                                        |
 | `ERROR`                              | Usually a network blip; it retries. Escalate only if it repeats for many polls.                              |

@@ -122,6 +122,11 @@ Escalate in this order:
 - A ticket moves to "In Review" only when its PR is ready for review, never while it is a draft.
 - In the same turn the PR is opened, start its shepherd (see `pr-shepherd`): a small-model
   watcher that stays with the PR until it is merged or closed.
+- "Mergeable" / "ready to merge" always means READY as `pr-shepherd` defines it: a current
+  APPROVED review from the repository's configured code-review bots/reviewers on the latest
+  commit, no pending change requests, every code-review bot comment answered or resolved, and
+  CI green. Green CI alone is never enough; if the review bot has not reviewed yet, request a
+  review and wait. Never merge a PR (automatically or by hand) that is not READY.
 - When a PR is merged, clean up the worktree that produced it (clean status, nothing unpushed),
   without asking.
 - Commands to tear down temporary resources are given only when it is time, or marked clearly

@@ -19,7 +19,9 @@
 #   CONFLICT       the PR cannot be merged cleanly
 #   BASE           base branch changed                          detail: old -> new
 #   DRAFT|UNDRAFT  draft status changed
-#   READY          all checks passed AND review decision is APPROVED
+#   READY          all checks passed AND an APPROVED review on the head commit AND no pending
+#                  change requests AND no unresolved review threads (the watcher still has to
+#                  confirm every code-review bot comment was answered)
 #   MERGED|CLOSED  terminal state; the PR stops being watched
 #   ERROR          gh failed for this PR (network, auth); retried next poll
 #
@@ -35,7 +37,7 @@ while (($#)); do
     -R) repo_args=(-R "$2"); shift 2 ;;
     -i) interval="$2"; shift 2 ;;
     --once) once=1; shift ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) prs+=("$1"); shift ;;
   esac
 done
@@ -137,13 +139,30 @@ poll_pr() {
     echo no >"$dir/conflict"
   fi
 
-  # READY = every check finished OK AND approved. Reported once per head sha.
-  local checks_ok
+  # READY = every check finished OK AND an APPROVED review on the head commit (an approval of
+  # an older commit does not count) AND no reviewer whose latest review requests changes AND
+  # no unresolved review thread. Green checks alone are never READY. Reported once per head sha.
+  local checks_ok review_ok threads_ok=false
   checks_ok="$(jq -r '
     [.statusCheckRollup[] | (.conclusion // .state // "")] as $c
     | ($c | length) > 0 and all($c[]; test("^(SUCCESS|NEUTRAL|SKIPPED)$"))' <<<"$json")"
+  review_ok="$(jq -r --arg head "$head" '
+    [.reviews[] | select(.state != "COMMENTED" and .state != "PENDING")] as $r
+    | ([$r[] | select(.state == "APPROVED" and .commit.oid == $head)] | length) > 0
+      and ([$r | group_by(.author.login)[] | last | select(.state == "CHANGES_REQUESTED")]
+           | length) == 0' <<<"$json")"
+  if [[ "$checks_ok" == true && "$review_ok" == true && "$decision" != CHANGES_REQUESTED ]]; then
+    local unresolved
+    if unresolved="$(gh api graphql -F owner="${repo%%/*}" -F name="${repo#*/}" -F pr="$pr" -f query='
+        query($owner: String!, $name: String!, $pr: Int!) {
+          repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+            reviewThreads(first: 100) { nodes { isResolved } } } } }' \
+        --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length' 2>/dev/null)"; then
+      [[ "$unresolved" == 0 ]] && threads_ok=true
+    fi
+  fi
   prev="$(cat "$dir/ready" 2>/dev/null || true)"
-  if [[ "$checks_ok" == true && "$decision" == APPROVED && "$draft" == false ]]; then
+  if [[ "$checks_ok" == true && "$review_ok" == true && "$threads_ok" == true && "$draft" == false ]]; then
     if [[ "$prev" != "$head" ]]; then emit READY "$pr" "${head:0:7}"; fi
     echo "$head" >"$dir/ready"
   else

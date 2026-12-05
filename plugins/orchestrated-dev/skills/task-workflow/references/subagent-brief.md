@@ -30,9 +30,12 @@ The subagent knows only what the brief says. Fill every section; delete none. Ke
 - <If it opens a PR:> follow the repo's commit/PR conventions; do not request a human reviewer
   unless the orchestrator says so. Then stay with the PR until it is mergeable (see the
   pr-shepherd skill): review comments (including general comments, reviews and code threads
-  from the repo owner — those first), red CI, conflicts, pending checks. Report READY only with
-  all checks green AND an approval. Keep waiting without short polling until it is merged,
-  then finish.
+  from the repo owner — those first), red CI, conflicts, pending checks. Report READY only when
+  all of these hold: a current APPROVED review from the repository's configured code-review
+  bots/reviewers on the latest commit, no pending change requests, every code-review bot
+  comment answered or resolved, and CI green. Green CI alone is never enough; if the review bot
+  has not reviewed yet, request a review and wait. Never merge it yourself. Keep waiting
+  without short polling until it is merged, then finish.
 
 ## Report
 - What changed (files), what was verified and how (real command output), what is left.
