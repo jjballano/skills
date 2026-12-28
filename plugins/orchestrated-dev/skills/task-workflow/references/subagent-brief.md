@@ -41,6 +41,8 @@ green, review answered"): refer to READY as the pr-shepherd skill defines it.
   bot has not reviewed yet, request a review and wait. Report "ready" only after the monitor
   printed a `READY` event. Never merge it yourself. Keep waiting without short polling until
   it is merged, then finish.
+  Exception: when the orchestrator says it watches the PR itself (one central monitor for a
+  batch or a stack), start no monitor: report the PR number and finish.
 
 ## Report
 - What changed (files), what was verified and how (real command output), what is left.
